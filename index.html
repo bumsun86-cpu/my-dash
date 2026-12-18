@@ -52,7 +52,7 @@
 <header>
   <div class="top"><h1 id="title">내 대시보드</h1><div class="when" id="when"></div></div>
   <nav>
-    <button data-t="lb">상장봇</button><button data-t="acct">계좌</button><button data-t="list">모의매매</button><button data-t="ai">AI 사용량</button><button data-t="pc">PC 작업</button>
+    <button data-t="lb">상장봇</button><button data-t="acct">잔고</button><button data-t="list">모의매매</button><button data-t="ai">AI 사용량</button><button data-t="pc">PC 작업</button>
   </nav>
 </header>
 <main id="main"><div class="empty">불러오는 중…</div></main>
@@ -105,8 +105,13 @@ function pace(l) {
 const tone = lv => (lv === "위험" ? "var(--red)" : lv === "주의" ? "var(--amber)" : "var(--green)");
 
 function acctView() {
-  const a = data.acct, top = data.bal ? `<h2 style="margin-top:4px">거래소 잔고 (실제 돈)</h2>` + balView() : "";
-  if (!a) return top + `<div class="card empty">계좌 데이터가 아직 없어요</div>`;
+  const a = data.acct, S = data.lb;
+  // 잔고 탭: 거래소 잔고 → 상장봇 손익 → 상장봇 보유 코인 → (아래) 정보통 모의 봇
+  let top = data.bal ? balView() : "";
+  if (S) { const H = S.halted || {}, stale = S.updated_ts == null || Date.now() / 1000 - S.updated_ts > STALE; top += lbPnl(S, stale, H) + lbPos(S) + lbTrades(S); }
+  if (!top) top = `<div class="card empty">거래소 잔고 데이터가 아직 없어요</div>`;
+  if (!a) return top;
+  top += `<h2 style="margin-top:28px">정보통 모의 봇 (실제 돈 아님)</h2>`;
   const live = a.mode === "live";
   let h = top;
   if (a.killed || a.stopped) h += `<div class="banner">봇이 멈춰 있어요 (${a.killed ? "손실 한도 도달" : "정지됨"})</div>`;
@@ -210,6 +215,37 @@ const LB_VEN = { bybit: "바이비트", binance: "바이낸스", okx: "OKX", bit
 const LEG = { perp: "선물", swap: "선물", linear: "선물", futures: "선물", spot: "현물" };
 const SIDE = { buy: "매수", sell: "매도", long: "롱", short: "숏" };
 const modeChip = m => m === "live" ? `<span class="chip" style="color:var(--green)">실거래</span>` : `<span class="chip warn">모의</span>`;
+function lbPnl(S, stale, H) {
+  let h = "";
+  const cap = S.loss_cap_krw, used = S.loss_used_krw || 0, frac = cap ? Math.min(1, used / cap) : 0;
+  const run = !stale && !H.killed && !H.stopped && !H.paused;
+  h += `<div class="card"><div class="row"><span class="lbl">상장봇 손익${S.phase != null ? ` · ${esc(S.phase)}단계` : ""}</span>
+      <span class="chip" style="color:${run ? "var(--green)" : "var(--red)"}">${run ? "작동 중" : stale ? "연결 끊김" : "멈춤"}</span></div>
+    <div class="big ${cls(S.pnl_krw)}">${S.pnl_krw != null ? sgn(S.pnl_krw) : "–"}</div>
+    ${cap ? `<div class="row sm" style="margin-top:6px"><span>손실 한도 사용</span><span>${won(used)} / ${won(cap)}</span></div>
+    <div class="bar"><i style="width:${frac * 100}%;background:${frac >= 0.8 ? "var(--red)" : frac >= 0.5 ? "var(--amber)" : "var(--green)"}"></i></div>` : ""}
+    <div class="row sm"><span>실제 신호 ${S.n_live_events ?? 0}번${S.phase1_events != null ? ` · 1단계 목표 ${esc(S.phase1_events)}번` : ""}</span><span>${esc(S.updated_kst || "")}</span></div></div>`;
+  return h;
+}
+function lbPos(S) {
+  let h = "";
+  const P = S.positions || [];
+  h += `<h2>보유 중 ${P.length}개</h2><div class="card list">` + (P.length ? P.map(p =>
+    `<div><div class="grow"><div class="row"><b>${esc(p.coin)}</b><span class="sm">${ago(p.since_ts)} 진입</span></div><div class="sm">${esc(p.event || "")}</div></div></div>`).join("")
+    : `<div class="empty">지금 들고 있는 코인이 없어요</div>`) + `</div>`;
+  return h;
+}
+function lbTrades(S) {
+  let h = "";
+  const T = S.trades || [];
+  h += `<h2>최근 거래</h2>` + (T.length ? `<div class="card list">` + T.map(t =>
+    `<div><div class="grow"><div class="row"><span><b>${esc(t.coin)}</b> <span class="sm">${esc(LB_VEN[t.venue] || t.venue)}${t.leg ? " " + esc(LEG[t.leg] || t.leg) : ""} · ${esc(SIDE[t.side] || t.side || "")}</span></span>
+        <span class="${cls(t.pnl_krw)}"><b>${t.pnl_krw != null ? sgn(t.pnl_krw) : "진행 중"}</b></span></div>
+      <div class="row sm"><span>${num(t.entry)}${t.exit != null ? " → " + num(t.exit) : ""} · ${t.size_usdt != null ? usdt(t.size_usdt) : esc(t.size ?? "")}</span><span>${t.pnl_pct != null ? pc(+t.pnl_pct) : ""}</span></div>
+      <div class="row sm"><span>${tm(at(t.ts))}${t.signal_kst ? " · 신호 " + esc(t.signal_kst) : ""}</span><span>${t.mode === "live" ? "실거래" : "모의"}${t.exit_rule ? " · " + esc(t.exit_rule) : ""}</span></div></div></div>`).join("") + `</div>`
+    : `<div class="card empty">아직 거래가 없어요</div>`);
+  return h;
+}
 function lbView() {
   const S = data.lb;
   if (!S) return `<div class="card empty">상장봇 데이터가 아직 없어요. PC에서 상장봇이 켜지면 1분 안에 보여요.</div>`;
@@ -219,14 +255,7 @@ function lbView() {
   if (H.killed) h += `<div class="banner">상장봇이 멈췄어요 (손실 한도 도달)</div>`;
   else if (H.stopped) h += `<div class="banner">상장봇이 정지돼 있어요</div>`;
   else if (H.paused) h += `<div class="banner" style="background:#3a311b;color:var(--amber)">상장봇이 잠시 쉬는 중이에요</div>`;
-  const cap = S.loss_cap_krw, used = S.loss_used_krw || 0, frac = cap ? Math.min(1, used / cap) : 0;
-  const run = !stale && !H.killed && !H.stopped && !H.paused;
-  h += `<div class="card"><div class="row"><span class="lbl">상장봇 손익${S.phase != null ? ` · ${esc(S.phase)}단계` : ""}</span>
-      <span class="chip" style="color:${run ? "var(--green)" : "var(--red)"}">${run ? "작동 중" : stale ? "연결 끊김" : "멈춤"}</span></div>
-    <div class="big ${cls(S.pnl_krw)}">${S.pnl_krw != null ? sgn(S.pnl_krw) : "–"}</div>
-    ${cap ? `<div class="row sm" style="margin-top:6px"><span>손실 한도 사용</span><span>${won(used)} / ${won(cap)}</span></div>
-    <div class="bar"><i style="width:${frac * 100}%;background:${frac >= 0.8 ? "var(--red)" : frac >= 0.5 ? "var(--amber)" : "var(--green)"}"></i></div>` : ""}
-    <div class="row sm"><span>실제 신호 ${S.n_live_events ?? 0}번${S.phase1_events != null ? ` · 1단계 목표 ${esc(S.phase1_events)}번` : ""}</span><span>${esc(S.updated_kst || "")}</span></div></div>`;
+  h += lbPnl(S, stale, H);
   if (data.bal) h += balView();
   else h += `<div class="card"><div class="row"><span class="lbl">바이비트 잔고</span><span class="sm">${ago(S.bybit_balance_ts)}</span></div>
     <div class="mid">${usdt(S.bybit_equity_usdt)}</div><div class="sm">주문에 쓸 수 있는 돈 ${usdt(S.bybit_free_usdt)}</div></div>`;
@@ -249,23 +278,14 @@ function lbView() {
       `<div><span class="dot" style="background:${!bad(w) ? (w.connected === null ? "var(--amber)" : "var(--green)") : "var(--red)"}"></span><div class="grow"><div class="row"><b class="${bad(w) ? "neg" : ""}">${esc(w.name)}</b><span class="sm">${st(w)}</span></div>
        ${w.feeds_total > 0 ? `<div class="sm ${w.feeds_ok < w.feeds_total ? "neg" : ""}">받는 곳 ${w.feeds_ok}/${w.feeds_total}개 정상${down(w) ? " · 끊긴 곳: " + esc(down(w)) : ""}</div>` : ""}</div></div>`).join("") +
       `</div>${S.watchers_checked_ts ? `<div class="sm" style="margin:-6px 4px 12px">점검 ${ago(S.watchers_checked_ts)} · PC가 1분마다 올려서 1~2분 전은 정상이에요</div>` : ""}`; }
-  const P = S.positions || [];
-  h += `<h2>보유 중 ${P.length}개</h2><div class="card list">` + (P.length ? P.map(p =>
-    `<div><div class="grow"><div class="row"><b>${esc(p.coin)}</b><span class="sm">${ago(p.since_ts)} 진입</span></div><div class="sm">${esc(p.event || "")}</div></div></div>`).join("")
-    : `<div class="empty">지금 들고 있는 코인이 없어요</div>`) + `</div>`;
+  h += lbPos(S);
   const N = S.notices || [];
   h += `<h2>최근 공지</h2><div class="card list">` + (N.length ? N.map(n =>
     `<div><div class="grow"><div class="row"><span>${n.strategy_trigger ? `<span class="chip" style="color:var(--acc)">신호</span> ` : ""}${n.edited ? `<span class="chip">수정됨</span> ` : ""}<span class="sm">${esc(LB_VEN[n.source] || n.source)}</span></span><span class="sm">${tm(at(n.ts))}</span></div>
       <div style="font-size:15px;${n.strategy_trigger ? "" : "color:var(--gray)"}">${esc(n.title)}</div>
       ${n.receive_delay_ms != null ? `<div class="sm">받은 지연 ${(n.receive_delay_ms / 1000).toFixed(2)}초</div>` : ""}</div></div>`).join("")
     : `<div class="empty">아직 받은 공지가 없어요</div>`) + `</div>`;
-  const T = S.trades || [];
-  h += `<h2>최근 거래</h2>` + (T.length ? `<div class="card list">` + T.map(t =>
-    `<div><div class="grow"><div class="row"><span><b>${esc(t.coin)}</b> <span class="sm">${esc(LB_VEN[t.venue] || t.venue)}${t.leg ? " " + esc(LEG[t.leg] || t.leg) : ""} · ${esc(SIDE[t.side] || t.side || "")}</span></span>
-        <span class="${cls(t.pnl_krw)}"><b>${t.pnl_krw != null ? sgn(t.pnl_krw) : "진행 중"}</b></span></div>
-      <div class="row sm"><span>${num(t.entry)}${t.exit != null ? " → " + num(t.exit) : ""} · ${t.size_usdt != null ? usdt(t.size_usdt) : esc(t.size ?? "")}</span><span>${t.pnl_pct != null ? pc(+t.pnl_pct) : ""}</span></div>
-      <div class="row sm"><span>${tm(at(t.ts))}${t.signal_kst ? " · 신호 " + esc(t.signal_kst) : ""}</span><span>${t.mode === "live" ? "실거래" : "모의"}${t.exit_rule ? " · " + esc(t.exit_rule) : ""}</span></div></div></div>`).join("") + `</div>`
-    : `<div class="card empty">아직 거래가 없어요</div>`);
+  h += lbTrades(S);
   return h + `<div class="sm" style="text-align:center">보기 전용 화면이에요. 여기서는 주문이 나가지 않아요.</div>`;
 }
 
