@@ -69,7 +69,7 @@ const sgn = n => (n > 0 ? "+" : "") + won(n);
 const cls = n => (n > 0 ? "pos" : n < 0 ? "neg" : "");
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const tm = iso => { const d = new Date(iso); return isNaN(d) ? "?" :
-  d.toLocaleString("ko-KR", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }); };
+  d.toLocaleString("ko-KR", Math.abs(d - Date.now()) > 2 * 86400000 ? { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false } : { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }); };
 
 async function load() {
   if (!gid) { err = "처음 한 번은 Claude가 준 링크로 열어주세요."; render(); return; }
@@ -89,6 +89,7 @@ function pace(l) {
   const p = { proj: null, level: l.used >= 90 ? "위험" : "여유", note: "" };
   if (!W || isNaN(r)) return p;
   const left = Math.max(0, (r - now) / 60000), gone = Math.max(1, W - left), frac = Math.min(1, gone / W);
+  if (frac < 0.15) { p.note = "기간 초반이라 예상은 아직 안 해요"; return p; }
   p.proj = Math.min(999, Math.round(l.used / Math.max(frac, 0.02)));
   const ideal = frac * 100;
   if (l.used > ideal + 5) {
