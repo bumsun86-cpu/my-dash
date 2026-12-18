@@ -153,11 +153,22 @@ function listView() {
   return h + `<div class="sm" style="text-align:center">모의 기록 ${tm(L.updated)} · 실제 돈은 쓰지 않았어요</div>`;
 }
 
+// 하루 한도: 주간 한도 중 남은 %를 초기화까지 남은 날로 나눈 '하루 권장량' 대비 오늘 쓴 양 (위젯과 같은 계산)
+function withDay(all) {
+  const midnight = () => { const x = new Date(); x.setHours(24, 0, 0, 0); return x.toISOString(); };
+  const d = all.find(l => l.today != null), lock = all.find(l => l.today == null && l.used >= 100 && l.reset);
+  const day = d ? { name: "하루", used: Math.min(999, d.day_budget > 0 ? d.today / d.day_budget * 100 : (d.today > 0 ? 100 : 0)), reset: midnight(), window: 1440,
+      model: "오늘 " + Math.round(d.today) + "% 씀 · 하루 권장 " + Math.round(d.day_budget) + "%" }
+    : lock ? { name: "하루", used: 100, reset: lock.reset, window: null, model: "다 씀 · 풀릴 때까지 못 써요" } : null;
+  const wk = all.filter(l => l.window === 10080), rest = all.filter(l => l.window !== 10080);
+  return [...(day ? [day] : []), ...wk, ...rest];
+}
+
 function aiView() {
   const d = data.ai;
   if (!d) return `<div class="card empty">사용량 데이터가 아직 없어요</div>`;
   return [["claude", "Claude"], ["gpt", "GPT"], ["gemini", "Gemini"]].map(([k, n]) => {
-    const part = d[k] || {}, ls = part.limits || [];
+    const part = d[k] || {}, ls = withDay(part.limits || []);
     return `<h2>${n}</h2>` + (ls.length ? ls.map(l => { const p = pace(l);
       return `<div class="card"><div class="row"><span><b>${esc(l.name)} 한도</b> <span class="chip" style="color:${tone(p.level)}">${p.level}</span></span>
         <span class="big" style="font-size:28px;color:${p.level === "위험" ? "var(--red)" : "var(--ink)"}">${Math.round(l.used)}%</span></div>
