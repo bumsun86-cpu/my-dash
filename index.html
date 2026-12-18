@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="내 대시보드">
+<meta name="theme-color" content="#121214">
+<link rel="apple-touch-icon" href="icon.png">
+<title>내 대시보드</title>
+<style>
+  :root { --bg:#121214; --card:#1C1C1F; --well:#26262A; --ink:#fff; --gray:#ffffffb3; --muted:#ffffff8c;
+          --acc:#F4CE23; --red:#FF6B5E; --green:#4ADE80; --amber:#FBBF24; --track:#ffffff2e; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.4 -apple-system, "SF Pro Rounded", system-ui, sans-serif; }
+  header { position:sticky; top:0; z-index:2; background:var(--bg);
+    padding: calc(env(safe-area-inset-top) + 10px) 16px 10px; }
+  .top { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+  .top h1 { font-size:22px; margin:0; }
+  .top .when { font-size:13px; color:var(--muted); text-align:right; }
+  nav { display:flex; gap:6px; }
+  nav button { flex:1; height:40px; border:0; border-radius:12px; background:var(--well); color:var(--gray);
+    font:600 15px inherit; font-family:inherit; }
+  nav button.on { background:var(--acc); color:#121214; }
+  main { padding: 4px 16px calc(env(safe-area-inset-bottom) + 24px); }
+  .card { background:var(--card); border-radius:16px; padding:16px; margin-bottom:12px; }
+  .row { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+  .big { font-size:34px; font-weight:700; }
+  .mid { font-size:20px; font-weight:700; }
+  .lbl { font-size:15px; color:var(--gray); }
+  .sm { font-size:13px; color:var(--muted); }
+  .chip { font-size:13px; font-weight:600; background:var(--well); border-radius:8px; padding:2px 8px; }
+  .bar { height:10px; border-radius:6px; background:var(--track); overflow:hidden; margin:8px 0 6px; }
+  .bar > i { display:block; height:100%; border-radius:6px; }
+  .pos { color:var(--green); } .neg { color:var(--red); } .warn { color:var(--amber); }
+  .list > div { display:flex; align-items:center; gap:10px; padding:10px 0; border-top:1px solid #ffffff14; }
+  .list > div:first-child { border-top:0; }
+  .dot { width:10px; height:10px; border-radius:50%; flex:none; }
+  .grow { flex:1; min-width:0; }
+  .grow .post { font-size:13px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  a { color:inherit; text-decoration:none; }
+  h2 { font-size:17px; margin:18px 4px 8px; }
+  .empty { color:var(--muted); font-size:15px; padding:6px 0; }
+  .banner { background:#3a1d1b; color:var(--red); border-radius:12px; padding:10px 14px; margin-bottom:12px; font-size:15px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><h1 id="title">내 대시보드</h1><div class="when" id="when"></div></div>
+  <nav>
+    <button data-t="acct">계좌</button><button data-t="list">모의매매</button><button data-t="ai">AI 사용량</button><button data-t="pc">PC 작업</button>
+  </nav>
+</header>
+<main id="main"><div class="empty">불러오는 중…</div></main>
+<script>
+// 데이터는 PC가 비공개 gist에 올린 JSON뿐(퍼센트, 잔고 숫자, 작업 켜짐). 키나 비밀값은 여기 없다.
+// gist 주소는 코드에 넣지 않고, 처음 연 링크의 # 뒤에서 받아 이 폰에만 저장한다.
+const qs = s => document.querySelector(s);
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+let gid = (location.hash.slice(1).match(/^[0-9a-f]{20,40}$/) || [])[0] || store.get("gid");
+if (gid) store.set("gid", gid);
+let tab = store.get("tab") || "acct", data = { ai: null, acct: null, list: null }, lastOk = null, err = null;
+const RAW = f => `https://gist.githubusercontent.com/bumsun86-cpu/${gid}/raw/${f}?t=${Date.now()}`;
+const won = n => (n == null ? "–" : Math.round(n).toLocaleString("ko-KR") + "원");
+const sgn = n => (n > 0 ? "+" : "") + won(n);
+const cls = n => (n > 0 ? "pos" : n < 0 ? "neg" : "");
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const tm = iso => { const d = new Date(iso); return isNaN(d) ? "?" :
+  d.toLocaleString("ko-KR", { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }); };
+
+async function load() {
+  if (!gid) { err = "처음 한 번은 Claude가 준 링크로 열어주세요."; render(); return; }
+  try {
+    const [a, b, c] = await Promise.all(["ai-usage.json", "account.json", "listing.json"].map(f => fetch(RAW(f), { cache: "no-store" }).catch(() => ({ ok: false }))));
+    if (a.ok) data.ai = await a.json();
+    if (b.ok) data.acct = await b.json();
+    if (c.ok) data.list = await c.json();
+    err = a.ok || b.ok ? null : "불러오기 실패 (" + a.status + ")";
+    if (!err) lastOk = Date.now();
+  } catch (e) { err = "인터넷 연결을 확인해 주세요"; }
+  render();
+}
+
+function pace(l) {
+  const r = Date.parse(l.reset), W = l.window, now = Date.now();
+  const p = { proj: null, level: l.used >= 90 ? "위험" : "여유", note: "" };
+  if (!W || isNaN(r)) return p;
+  const left = Math.max(0, (r - now) / 60000), gone = Math.max(1, W - left), frac = Math.min(1, gone / W);
+  p.proj = Math.min(999, Math.round(l.used / Math.max(frac, 0.02)));
+  const ideal = frac * 100;
+  if (l.used > ideal + 5) {
+    const out = now + ((100 - l.used) / (l.used / gone)) * 60000;
+    p.note = "적정 속도보다 빨라요" + (l.used < 100 && out < r ? " · " + tm(new Date(out)) + "쯤 소진" : "");
+    if (p.level !== "위험" && p.proj > 100) p.level = "주의";
+  } else p.note = l.used < ideal - 5 ? "적정 속도보다 느려요 · 여유 있음" : "적정 속도예요";
+  return p;
+}
+const tone = lv => (lv === "위험" ? "var(--red)" : lv === "주의" ? "var(--amber)" : "var(--green)");
+
+function acctView() {
+  const a = data.acct;
+  if (!a) return `<div class="card empty">계좌 데이터가 아직 없어요</div>`;
+  const live = a.mode === "live";
+  let h = "";
+  if (a.killed || a.stopped) h += `<div class="banner">봇이 멈춰 있어요 (${a.killed ? "손실 한도 도달" : "정지됨"})</div>`;
+  h += `<div class="card"><div class="row"><span class="lbl">잔고${live ? "" : " (모의)"}</span><span class="chip" style="color:${live ? "var(--green)" : "var(--amber)"}">${live ? "실거래" : "모의"}</span></div>
+    <div class="big">${won(a.balance_krw)}</div><div class="sm">${esc(a.balance)}</div></div>`;
+  h += `<div class="card"><div class="row"><span class="lbl">누적 실현손익</span><span class="mid ${cls(a.pnl_krw)}">${sgn(a.pnl_krw)}</span></div>
+    <div class="row sm"><span>${a.trades}건 · 이익 ${a.wins}건${a.trades ? " (" + Math.round(a.wins / a.trades * 100) + "%)" : ""}</span><span>수수료 -${won(a.fee_krw)}</span></div>
+    <div class="row sm"><span>시작 ${esc(a.start)}</span><span>1회 ${won(a.per_pick_krw)} · 손실 한도 ${won(a.loss_cap_krw)}</span></div></div>`;
+  h += `<h2>보유 중 ${a.positions.length}개</h2><div class="card list">` + (a.positions.length ? a.positions.map(p =>
+    `<a href="https://www.bybit.com/trade/usdt/${encodeURIComponent(p.sym)}USDT"><div class="grow"><div class="row"><b>${esc(p.sym)}</b><span class="sm">${esc(p.since)} 진입 · ${esc(p.exit_at)} 정리</span></div>
+      <div class="sm">진입 ${esc(p.entry)} · 손절 ${esc(p.sl)} · 수량 ${esc(p.qty)}</div><div class="post">${esc(p.post)}</div></div></a>`).join("")
+    : `<div class="empty">지금 보유한 코인이 없어요</div>`) + `</div>`;
+  h += `<h2>최근 청산</h2><div class="card list">` + (a.recent.length ? a.recent.map(r =>
+    `<div><div class="grow"><div class="row"><b>${esc(r.sym)}</b><span class="${cls(r.pnl_krw)}"><b>${sgn(r.pnl_krw)}</b></span></div>
+      <div class="row sm"><span>${esc(r.t)} · ${esc(r.entry)} → ${esc(r.exit)}</span><span>${esc(r.pct)}% · ${esc(r.reason)}</span></div></div></div>`).join("")
+    : `<div class="empty">아직 청산한 거래가 없어요</div>`) + `</div>`;
+  return h + `<div class="sm" style="text-align:center">봇 기록 ${esc(a.updated)}</div>`;
+}
+
+const usd = n => (n == null ? "–" : (n < 0 ? "-$" : "$") + Math.abs(Math.round(n)).toLocaleString("en-US"));
+const pc = n => (n == null ? "진행 중" : (n > 0 ? "+" : "") + n.toFixed(2) + "%");
+const VEN = { bybit_spot: "바이비트 현물", bybit_perp: "바이비트 선물", binance_spot: "바이낸스 현물", binance_perp: "바이낸스 선물", okx_spot: "OKX 현물", okx_swap: "OKX 선물",
+  bithumb: "빗썸", upbit: "업비트", lbank_spot: "LBank 현물", kraken_spot_usd: "크라켄 현물", bingx_perp: "BingX 선물", bitunix_perp: "Bitunix 선물", gate_spot: "Gate 현물", gate_perp: "Gate 선물",
+  mexc_spot: "MEXC 현물", mexc_perp: "MEXC 선물", bitget_spot: "Bitget 현물", bitget_perp: "Bitget 선물", kucoin_spot: "KuCoin 현물", htx_spot: "HTX 현물", binance_linear: "바이낸스 선물", xt_spot: "XT 현물", xt_perp: "XT 선물" };
+const ven = v => VEN[v] || String(v || "").replace(/_/g, " ");
+function listView() {
+  const L = data.list;
+  if (!L) return `<div class="card empty">모의매매 기록이 아직 없어요</div>`;
+  const T = L.total;
+  let h = L.clean ? "" : `<div class="banner" style="background:#3a311b;color:var(--amber)">정리 전 기록이에요. 전략 신호가 아닌 기록까지 섞여 있어서, 아래 합계는 전략 성적이 아니에요. 정리된 기록이 오면 자동으로 바뀌어요.</div>`;
+  h += `<div class="card"><div class="row"><span class="lbl">${esc(L.title || "모의매매")} 누적${L.clean ? "" : " (정리 전)"}</span><span class="chip warn">모의</span></div>
+    <div class="big ${cls(T.pnl_usd)}">${usd(T.pnl_usd)}</div>
+    <div class="row sm"><span>이벤트 ${T.events}개 · 거래 ${T.n}건 · 이익 ${T.wins}건${T.n ? " (" + Math.round(T.wins / T.n * 100) + "%)" : ""}</span><span>평균 ${pc(T.avg_pct)}</span></div>
+    <div class="row sm"><span>정리 규칙: ${esc((L.exit_rules || []).map(r => Math.round(parseInt(r) / 60) + "분 뒤 팔기").join(", "))}</span><span>진행 중 ${T.open}건</span></div></div>`;
+  h += `<h2>거래소별 성적</h2><div class="card list">` + L.venues.map(v => `<div><div class="grow"><div class="row"><b>${esc(ven(v.venue))}</b><span class="${cls(v.pnl_usd)}"><b>${usd(v.pnl_usd)}</b></span></div>
+    <div class="row sm"><span>${v.n}건 · 이익 ${v.wins}건</span><span>평균 ${pc(v.avg_pct)}</span></div></div></div>`).join("") + `</div>`;
+  h += `<h2>최근 신호 ${L.events.length}개</h2>` + L.events.map(e => { const done = e.legs.filter(l => l.pnl_usd != null), sum = done.reduce((a, l) => a + l.pnl_usd, 0);
+    return `<div class="card"><div class="row"><b style="font-size:20px">${esc(e.ticker)}</b><span class="${cls(sum)}"><b>${done.length ? usd(sum) : "진행 중"}</b></span></div>
+    <div class="row sm"><span>${tm(e.t)} · ${esc((L.sources || {})[e.source] || e.source)}</span><span>${e.delay_s != null ? "받은 지연 " + e.delay_s + "초 이내" : ""}</span></div>
+    <div class="list" style="margin-top:6px">` + e.legs.map(l => `<div><div class="grow"><div class="row"><span>${esc(ven(l.venue))}</span><span class="${cls(l.pct)}">${pc(l.pct)}</span></div>
+      <div class="row sm"><span>${usd(l.usd)} · 산 값 ${esc(+(+l.fill).toPrecision(5))}${l.exit != null ? " → 판 값 " + esc(+(+l.exit).toPrecision(5)) : ""}</span><span>${l.pnl_usd != null ? usd(l.pnl_usd) : ""}</span></div></div></div>`).join("") + `</div></div>`; }).join("");
+  return h + `<div class="sm" style="text-align:center">모의 기록 ${tm(L.updated)} · 실제 돈은 쓰지 않았어요</div>`;
+}
+
+function aiView() {
+  const d = data.ai;
+  if (!d) return `<div class="card empty">사용량 데이터가 아직 없어요</div>`;
+  return [["claude", "Claude"], ["gpt", "GPT"], ["gemini", "Gemini"]].map(([k, n]) => {
+    const part = d[k] || {}, ls = part.limits || [];
+    return `<h2>${n}</h2>` + (ls.length ? ls.map(l => { const p = pace(l);
+      return `<div class="card"><div class="row"><span><b>${esc(l.name)} 한도</b> <span class="chip" style="color:${tone(p.level)}">${p.level}</span></span>
+        <span class="big" style="font-size:28px;color:${p.level === "위험" ? "var(--red)" : "var(--ink)"}">${Math.round(l.used)}%</span></div>
+        <div class="bar"><i style="width:${Math.min(100, l.used)}%;background:${tone(p.level)}"></i></div>
+        <div class="sm">${esc(l.model || "")}</div>
+        <div class="row sm"><span>${l.reset ? tm(l.reset) + " 초기화" : "초기화 시각 없음"}</span><span>${p.proj != null ? "예상 " + p.proj + "%" : ""}</span></div>
+        ${p.note ? `<div class="sm ${p.note.startsWith("적정 속도보다 빨") ? "warn" : ""}">${p.note}</div>` : ""}</div>`; }).join("")
+      : `<div class="card empty">${esc(part.note || "기록 없음")}</div>`);
+  }).join("");
+}
+
+function pcView() {
+  const d = data.ai, jobs = (d && d.jobs) || [];
+  if (!jobs.length) return `<div class="card empty">작업 정보가 아직 없어요</div>`;
+  const off = jobs.filter(j => !j.on).length;
+  return `<h2 class="${off ? "neg" : ""}">${off ? "작업 " + off + "개 꺼짐" : "작업 " + jobs.length + "개 실행중"}</h2><div class="card list">` +
+    jobs.map(j => `<div><span class="dot" style="background:${j.on ? "var(--green)" : "var(--red)"}"></span>
+      <div class="grow"><b class="${j.on ? "" : "neg"}">${esc(j.name)}</b>${j.must ? "" : ` <span class="sm">보조</span>`}</div>
+      <span class="sm ${j.on ? "" : "neg"}">${j.on ? (j.since ? tm(j.since) + "부터" : "실행중") : "꺼짐"}</span></div>`).join("") + `</div>`;
+}
+
+function render() {
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
+  const old = data.ai && data.ai.updated && Date.now() - Date.parse(data.ai.updated) > 45 * 60000;
+  qs("#when").innerHTML = (err ? `<span class="neg">${esc(err)}</span><br>` : "") +
+    (lastOk ? "새로고침 " + new Date(lastOk).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false }) : "") +
+    (old ? `<br><span class="warn">PC 소식 ${tm(data.ai.updated)} 이후 없음</span>` : "");
+  qs("#main").innerHTML = tab === "acct" ? acctView() : tab === "list" ? listView() : tab === "ai" ? aiView() : pcView();
+}
+
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.t; store.set("tab", tab); render(); scrollTo(0, 0); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+setInterval(() => { if (!document.hidden) load(); }, 60000);
+load();
+</script>
+</body>
+</html>
