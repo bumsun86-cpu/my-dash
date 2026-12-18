@@ -63,7 +63,7 @@ const qs = s => document.querySelector(s);
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
 let gid = (location.hash.slice(1).match(/^[0-9a-f]{20,40}$/) || [])[0] || store.get("gid");
 if (gid) store.set("gid", gid);
-let tab = store.get("tab") || "acct", data = { ai: null, acct: null, list: null, lb: null }, lastOk = null, err = null;
+let tab = store.get("tab") || "acct", data = { ai: null, acct: null, list: null, lb: null, bal: null }, lastOk = null, err = null;
 const RAW = f => `https://gist.githubusercontent.com/bumsun86-cpu/${gid}/raw/${f}?t=${Date.now()}`;
 const won = n => (n == null ? "–" : Math.round(n).toLocaleString("ko-KR") + "원");
 const sgn = n => (n > 0 ? "+" : "") + won(n);
@@ -75,11 +75,12 @@ const tm = iso => { const d = new Date(iso); return isNaN(d) ? "?" :
 async function load() {
   if (!gid) { err = "처음 한 번은 Claude가 준 링크로 열어주세요."; render(); return; }
   try {
-    const [a, b, c, d] = await Promise.all(["ai-usage.json", "account.json", "listing.json", "listing_status.json"].map(f => fetch(RAW(f), { cache: "no-store" }).catch(() => ({ ok: false }))));
+    const [a, b, c, d, e] = await Promise.all(["ai-usage.json", "account.json", "listing.json", "listing_status.json", "balances.json"].map(f => fetch(RAW(f), { cache: "no-store" }).catch(() => ({ ok: false }))));
     if (a.ok) data.ai = await a.json();
     if (b.ok) data.acct = await b.json();
     if (c.ok) data.list = await c.json();
     if (d.ok) data.lb = await d.json();
+    if (e.ok) data.bal = await e.json();
     err = a.ok || b.ok || d.ok ? null : "불러오기 실패 (" + a.status + ")";
     if (!err) lastOk = Date.now();
   } catch (e) { err = "인터넷 연결을 확인해 주세요"; }
@@ -104,10 +105,10 @@ function pace(l) {
 const tone = lv => (lv === "위험" ? "var(--red)" : lv === "주의" ? "var(--amber)" : "var(--green)");
 
 function acctView() {
-  const a = data.acct;
-  if (!a) return `<div class="card empty">계좌 데이터가 아직 없어요</div>`;
+  const a = data.acct, top = data.bal ? `<h2 style="margin-top:4px">거래소 잔고 (실제 돈)</h2>` + balView() : "";
+  if (!a) return top + `<div class="card empty">계좌 데이터가 아직 없어요</div>`;
   const live = a.mode === "live";
-  let h = "";
+  let h = top;
   if (a.killed || a.stopped) h += `<div class="banner">봇이 멈춰 있어요 (${a.killed ? "손실 한도 도달" : "정지됨"})</div>`;
   h += `<div class="card"><div class="row"><span class="lbl">잔고${live ? "" : " (모의)"}</span><span class="chip" style="color:${live ? "var(--green)" : "var(--amber)"}">${live ? "실거래" : "모의"}</span></div>
     <div class="big">${won(a.balance_krw)}</div><div class="sm">${esc(a.balance)}</div></div>`;
@@ -226,7 +227,8 @@ function lbView() {
     ${cap ? `<div class="row sm" style="margin-top:6px"><span>손실 한도 사용</span><span>${won(used)} / ${won(cap)}</span></div>
     <div class="bar"><i style="width:${frac * 100}%;background:${frac >= 0.8 ? "var(--red)" : frac >= 0.5 ? "var(--amber)" : "var(--green)"}"></i></div>` : ""}
     <div class="row sm"><span>실제 신호 ${S.n_live_events ?? 0}번${S.phase1_events != null ? ` · 1단계 목표 ${esc(S.phase1_events)}번` : ""}</span><span>${esc(S.updated_kst || "")}</span></div></div>`;
-  h += `<div class="card"><div class="row"><span class="lbl">바이비트 잔고</span><span class="sm">${ago(S.bybit_balance_ts)}</span></div>
+  if (data.bal) h += balView();
+  else h += `<div class="card"><div class="row"><span class="lbl">바이비트 잔고</span><span class="sm">${ago(S.bybit_balance_ts)}</span></div>
     <div class="mid">${usdt(S.bybit_equity_usdt)}</div><div class="sm">주문에 쓸 수 있는 돈 ${usdt(S.bybit_free_usdt)}</div></div>`;
   const V = Object.entries(S.venues || {});
   if (V.length) h += `<h2>거래소</h2><div class="card list">` + V.map(([k, v]) => { const ok = v.last_heartbeat_ts != null && now - v.last_heartbeat_ts <= STALE;
@@ -265,6 +267,26 @@ function lbView() {
       <div class="row sm"><span>${tm(at(t.ts))}${t.signal_kst ? " · 신호 " + esc(t.signal_kst) : ""}</span><span>${t.mode === "live" ? "실거래" : "모의"}${t.exit_rule ? " · " + esc(t.exit_rule) : ""}</span></div></div></div>`).join("") + `</div>`
     : `<div class="card empty">아직 거래가 없어요</div>`);
   return h + `<div class="sm" style="text-align:center">보기 전용 화면이에요. 여기서는 주문이 나가지 않아요.</div>`;
+}
+
+// 거래소별 잔고: PC가 1분마다 올리는 balances.json (조회 전용)
+const BAL_ORDER = ["bybit", "bithumb", "binance", "okx"];
+const BAL_NAME = { bybit: "바이비트", bithumb: "빗썸", binance: "바이낸스", okx: "OKX" };
+const inCur = (n, c) => (n == null ? "–" : c === "KRW" ? won(n) : usdt(n));
+function balView() {
+  const B = data.bal, now = Date.now() / 1000, old = B.updated_ts == null || now - B.updated_ts > STALE;
+  const keys = [...BAL_ORDER.filter(k => B.venues && B.venues[k]), ...Object.keys(B.venues || {}).filter(k => !BAL_ORDER.includes(k))];
+  return `<div class="card"><div class="row"><span class="lbl">거래소 잔고 합계</span><span class="sm ${old ? "neg" : ""}">${old ? "PC 연결 끊김 · " : ""}${ago(B.updated_ts)}</span></div>
+    <div class="big">${B.total_krw != null ? won(B.total_krw) : "–"}</div>
+    ${B.usdt_krw ? `<div class="sm">1 USDT ≈ ${won(B.usdt_krw)}로 계산</div>` : ""}
+    <div class="list" style="margin-top:6px">` + keys.map(k => { const v = B.venues[k] || {}, name = v.name || BAL_NAME[k] || k;
+      if (v.error) return `<div><span class="dot" style="background:var(--muted)"></span><div class="grow"><div class="row"><b>${esc(name)}</b><span class="sm">${esc(v.error === "키 없음" ? "아직 연결 안 됨" : v.error)}</span></div></div></div>`;
+      const coins = (v.coins || []).filter(c => c && c.coin);
+      return `<div><span class="dot" style="background:${v.ts != null && now - v.ts <= STALE ? "var(--green)" : "var(--amber)"}"></span><div class="grow">
+        <div class="row"><b>${esc(name)}</b><b>${v.currency === "KRW" ? won(v.total) : usdt(v.total)}</b></div>
+        <div class="row sm"><span>주문에 쓸 수 있는 돈 ${inCur(v.free, v.currency)}</span><span>${v.currency !== "KRW" && v.krw != null ? "≈ " + won(v.krw) : ""}</span></div>
+        ${coins.length ? `<div class="sm">보유 코인: ${coins.map(c => esc(c.coin) + (c.krw != null ? " " + won(c.krw) : "")).join(", ")}</div>` : ""}</div></div>`; }).join("") +
+    `</div><div class="sm" style="margin-top:6px">잔고 조회만 해요. 여기서 주문은 나가지 않아요.</div></div>`;
 }
 
 function render() {
