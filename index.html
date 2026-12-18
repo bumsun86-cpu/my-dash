@@ -134,12 +134,17 @@ function listView() {
   const T = L.total;
   let h = L.clean ? "" : `<div class="banner" style="background:#3a311b;color:var(--amber)">정리 전 기록이에요. 전략 신호가 아닌 기록까지 섞여 있어서, 아래 합계는 전략 성적이 아니에요. 정리된 기록이 오면 자동으로 바뀌어요.</div>`;
   h += `<div class="card"><div class="row"><span class="lbl">${esc(L.title || "모의매매")} 누적${L.clean ? "" : " (정리 전)"}</span><span class="chip warn">모의</span></div>
-    <div class="big ${cls(T.pnl_usd)}">${usd(T.pnl_usd)}</div>
+    <div class="big ${cls(T.pnl_usd)}">${T.n ? usd(T.pnl_usd) : "$0"}</div>
     <div class="row sm"><span>이벤트 ${T.events}개 · 거래 ${T.n}건 · 이익 ${T.wins}건${T.n ? " (" + Math.round(T.wins / T.n * 100) + "%)" : ""}</span><span>평균 ${pc(T.avg_pct)}</span></div>
-    <div class="row sm"><span>정리 규칙: ${esc((L.exit_rules || []).map(r => Math.round(parseInt(r) / 60) + "분 뒤 팔기").join(", "))}</span><span>진행 중 ${T.open}건</span></div></div>`;
-  h += `<h2>거래소별 성적</h2><div class="card list">` + L.venues.map(v => `<div><div class="grow"><div class="row"><b>${esc(ven(v.venue))}</b><span class="${cls(v.pnl_usd)}"><b>${usd(v.pnl_usd)}</b></span></div>
+    <div class="row sm"><span>전략 신호만 셈</span><span>진행 중 ${T.open}건</span></div></div>`;
+  const RS = L.rules || [];
+  if (RS.length) h += `<h2>정리 규칙별 손익</h2><div class="card list">` + RS.map(r => `<div><div class="grow"><div class="row"><b>${esc(r.name)}</b><span class="${cls(r.pnl_usd)}"><b>${r.n ? usd(r.pnl_usd) : "–"}</b></span></div>
+    <div class="row sm"><span>${r.n}건 · 이익 ${r.wins}건</span><span>${r.n ? "평균 " + pc(r.avg_pct) : "아직 없음"}</span></div></div></div>`).join("") + `</div>`;
+  if (L.venues.length) h += `<h2>거래소별 성적</h2><div class="card list">` + L.venues.map(v => `<div><div class="grow"><div class="row"><b>${esc(ven(v.venue))}</b><span class="${cls(v.pnl_usd)}"><b>${usd(v.pnl_usd)}</b></span></div>
     <div class="row sm"><span>${v.n}건 · 이익 ${v.wins}건</span><span>평균 ${pc(v.avg_pct)}</span></div></div></div>`).join("") + `</div>`;
-  h += `<h2>최근 신호 ${L.events.length}개</h2>` + L.events.map(e => { const done = e.legs.filter(l => l.pnl_usd != null), sum = done.reduce((a, l) => a + l.pnl_usd, 0);
+  if (!L.events.length) h += `<div class="card empty">아직 진짜 신호가 없어요. 신호가 오면 여기에 공지마다 결과가 쌓여요.</div>`;
+  if ((L.excluded || []).length) h += `<div class="sm" style="margin:4px 4px 12px">성적에서 뺀 기록: ` + L.excluded.map(x => `${esc(x.reason === "market-list glitch (many fake new symbols at once)" ? "거래소 목록 오류(가짜 신규 코인)" : x.reason)} ${x.n}건`).join(", ") + `</div>`;
+  if (L.events.length) h += `<h2>최근 신호 ${L.events.length}개</h2>` + L.events.map(e => { const done = e.legs.filter(l => l.pnl_usd != null), sum = done.reduce((a, l) => a + l.pnl_usd, 0);
     return `<div class="card"><div class="row"><b style="font-size:20px">${esc(e.ticker)}</b><span class="${cls(sum)}"><b>${done.length ? usd(sum) : "진행 중"}</b></span></div>
     <div class="row sm"><span>${tm(e.t)} · ${esc((L.sources || {})[e.source] || e.source)}</span><span>${e.delay_s != null ? "받은 지연 " + e.delay_s + "초 이내" : ""}</span></div>
     <div class="list" style="margin-top:6px">` + e.legs.map(l => `<div><div class="grow"><div class="row"><span>${esc(ven(l.venue))}</span><span class="${cls(l.pct)}">${pc(l.pct)}</span></div>
