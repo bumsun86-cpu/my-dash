@@ -9,6 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="내 대시보드">
 <meta name="theme-color" content="#121214">
 <link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
 <title>내 대시보드</title>
 <style>
   :root { --bg:#121214; --card:#1C1C1F; --well:#26262A; --ink:#fff; --gray:#ffffffb3; --muted:#ffffff8c;
@@ -21,8 +22,8 @@
   .top { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
   .top h1 { font-size:22px; margin:0; }
   .top .when { font-size:13px; color:var(--muted); text-align:right; }
-  nav { display:flex; gap:6px; }
-  nav button { flex:1; height:40px; border:0; border-radius:12px; background:var(--well); color:var(--gray);
+  nav { display:flex; gap:6px; overflow-x:auto; }
+  nav button { flex:1 0 auto; padding:0 10px; height:40px; border:0; border-radius:12px; background:var(--well); color:var(--gray);
     font:600 15px inherit; font-family:inherit; }
   nav button.on { background:var(--acc); color:#121214; }
   main { padding: 4px 16px calc(env(safe-area-inset-bottom) + 24px); }
@@ -51,7 +52,7 @@
 <header>
   <div class="top"><h1 id="title">내 대시보드</h1><div class="when" id="when"></div></div>
   <nav>
-    <button data-t="acct">계좌</button><button data-t="list">모의매매</button><button data-t="ai">AI 사용량</button><button data-t="pc">PC 작업</button>
+    <button data-t="lb">상장봇</button><button data-t="acct">계좌</button><button data-t="list">모의매매</button><button data-t="ai">AI 사용량</button><button data-t="pc">PC 작업</button>
   </nav>
 </header>
 <main id="main"><div class="empty">불러오는 중…</div></main>
@@ -62,7 +63,7 @@ const qs = s => document.querySelector(s);
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
 let gid = (location.hash.slice(1).match(/^[0-9a-f]{20,40}$/) || [])[0] || store.get("gid");
 if (gid) store.set("gid", gid);
-let tab = store.get("tab") || "acct", data = { ai: null, acct: null, list: null }, lastOk = null, err = null;
+let tab = store.get("tab") || "acct", data = { ai: null, acct: null, list: null, lb: null }, lastOk = null, err = null;
 const RAW = f => `https://gist.githubusercontent.com/bumsun86-cpu/${gid}/raw/${f}?t=${Date.now()}`;
 const won = n => (n == null ? "–" : Math.round(n).toLocaleString("ko-KR") + "원");
 const sgn = n => (n > 0 ? "+" : "") + won(n);
@@ -74,11 +75,12 @@ const tm = iso => { const d = new Date(iso); return isNaN(d) ? "?" :
 async function load() {
   if (!gid) { err = "처음 한 번은 Claude가 준 링크로 열어주세요."; render(); return; }
   try {
-    const [a, b, c] = await Promise.all(["ai-usage.json", "account.json", "listing.json"].map(f => fetch(RAW(f), { cache: "no-store" }).catch(() => ({ ok: false }))));
+    const [a, b, c, d] = await Promise.all(["ai-usage.json", "account.json", "listing.json", "listing_status.json"].map(f => fetch(RAW(f), { cache: "no-store" }).catch(() => ({ ok: false }))));
     if (a.ok) data.ai = await a.json();
     if (b.ok) data.acct = await b.json();
     if (c.ok) data.list = await c.json();
-    err = a.ok || b.ok ? null : "불러오기 실패 (" + a.status + ")";
+    if (d.ok) data.lb = await d.json();
+    err = a.ok || b.ok || d.ok ? null : "불러오기 실패 (" + a.status + ")";
     if (!err) lastOk = Date.now();
   } catch (e) { err = "인터넷 연결을 확인해 주세요"; }
   render();
@@ -196,18 +198,79 @@ function pcView() {
       <span class="sm ${j.on ? "" : "neg"}">${j.on ? (j.since ? tm(j.since) + "부터" : "실행중") : "꺼짐"}</span></div>`).join("") + `</div>`;
 }
 
+// 상장봇: PC가 1분마다(일이 생기면 약 10초 뒤) 올리는 listing_status.json. 보기 전용, 여기서 주문하는 버튼은 없다.
+const at = ts => (ts == null ? null : new Date(ts * 1000));
+const ago = ts => { if (ts == null) return "기록 없음"; const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  return s < 60 ? s + "초 전" : s < 3600 ? Math.floor(s / 60) + "분 전" : s < 86400 ? Math.floor(s / 3600) + "시간 전" : tm(at(ts)); };
+const STALE = 180;
+const usdt = n => (n == null ? "–" : (+n).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " USDT");
+const num = n => (n == null ? "–" : esc(+(+n).toPrecision(6)));
+const LB_VEN = { bybit: "바이비트", binance: "바이낸스", okx: "OKX", bithumb: "빗썸", upbit: "업비트", hyperliquid: "하이퍼리퀴드" };
+const LEG = { perp: "선물", swap: "선물", linear: "선물", futures: "선물", spot: "현물" };
+const SIDE = { buy: "매수", sell: "매도", long: "롱", short: "숏" };
+const modeChip = m => m === "live" ? `<span class="chip" style="color:var(--green)">실거래</span>` : `<span class="chip warn">모의</span>`;
+function lbView() {
+  const S = data.lb;
+  if (!S) return `<div class="card empty">상장봇 데이터가 아직 없어요. PC에서 상장봇이 켜지면 1분 안에 보여요.</div>`;
+  const now = Date.now() / 1000, stale = S.updated_ts == null || now - S.updated_ts > STALE, H = S.halted || {};
+  let h = "";
+  if (stale) h += `<div class="banner"><b>PC 연결 끊김</b> · 마지막 소식 ${ago(S.updated_ts)}. 아래 내용은 그때 기준이에요.</div>`;
+  if (H.killed) h += `<div class="banner">상장봇이 멈췄어요 (손실 한도 도달)</div>`;
+  else if (H.stopped) h += `<div class="banner">상장봇이 정지돼 있어요</div>`;
+  else if (H.paused) h += `<div class="banner" style="background:#3a311b;color:var(--amber)">상장봇이 잠시 쉬는 중이에요</div>`;
+  const cap = S.loss_cap_krw, used = S.loss_used_krw || 0, frac = cap ? Math.min(1, used / cap) : 0;
+  const run = !stale && !H.killed && !H.stopped && !H.paused;
+  h += `<div class="card"><div class="row"><span class="lbl">상장봇 손익${S.phase != null ? ` · ${esc(S.phase)}단계` : ""}</span>
+      <span class="chip" style="color:${run ? "var(--green)" : "var(--red)"}">${run ? "작동 중" : stale ? "연결 끊김" : "멈춤"}</span></div>
+    <div class="big ${cls(S.pnl_krw)}">${S.pnl_krw != null ? sgn(S.pnl_krw) : "–"}</div>
+    ${cap ? `<div class="row sm" style="margin-top:6px"><span>손실 한도 사용</span><span>${won(used)} / ${won(cap)}</span></div>
+    <div class="bar"><i style="width:${frac * 100}%;background:${frac >= 0.8 ? "var(--red)" : frac >= 0.5 ? "var(--amber)" : "var(--green)"}"></i></div>` : ""}
+    <div class="row sm"><span>실제 신호 ${S.n_live_events ?? 0}번${S.phase1_events != null ? ` · 1단계 목표 ${esc(S.phase1_events)}번` : ""}</span><span>${esc(S.updated_kst || "")}</span></div></div>`;
+  h += `<div class="card"><div class="row"><span class="lbl">바이비트 잔고</span><span class="sm">${ago(S.bybit_balance_ts)}</span></div>
+    <div class="mid">${usdt(S.bybit_equity_usdt)}</div><div class="sm">주문에 쓸 수 있는 돈 ${usdt(S.bybit_free_usdt)}</div></div>`;
+  const V = Object.entries(S.venues || {});
+  if (V.length) h += `<h2>거래소</h2><div class="card list">` + V.map(([k, v]) => { const ok = v.last_heartbeat_ts != null && now - v.last_heartbeat_ts <= STALE;
+    return `<div><span class="dot" style="background:${ok ? "var(--green)" : "var(--red)"}"></span><div class="grow"><div class="row"><b>${esc(v.name || LB_VEN[k] || k)}</b>${modeChip(v.mode)}</div>
+      <div class="row sm"><span>${v.armed ? "신호 오면 바로 주문" : "주문 안 함 (대기)"}</span><span class="${ok ? "" : "neg"}">${ok ? "응답 " + ago(v.last_heartbeat_ts) : "응답 없음 · " + ago(v.last_heartbeat_ts)}</span></div></div></div>`; }).join("") + `</div>`;
+  const W = S.watchers || [];
+  if (W.length) { const off = W.filter(w => !w.alive).length;
+    h += `<h2 class="${off ? "neg" : ""}">공지 감시 ${off ? off + "개 꺼짐" : W.length + "개 켜짐"}</h2><div class="card list">` + W.map(w =>
+      `<div><span class="dot" style="background:${w.alive ? "var(--green)" : "var(--red)"}"></span><div class="grow"><b class="${w.alive ? "" : "neg"}">${esc(w.name)}</b></div>
+       <span class="sm ${w.alive ? "" : "neg"}">${w.alive ? "" : "꺼짐 · "}마지막 기록 ${ago(w.last_record_ts)}</span></div>`).join("") +
+      `</div>${S.watchers_checked_ts ? `<div class="sm" style="margin:-6px 4px 12px">점검 ${ago(S.watchers_checked_ts)}</div>` : ""}`; }
+  const P = S.positions || [];
+  h += `<h2>보유 중 ${P.length}개</h2><div class="card list">` + (P.length ? P.map(p =>
+    `<div><div class="grow"><div class="row"><b>${esc(p.coin)}</b><span class="sm">${ago(p.since_ts)} 진입</span></div><div class="sm">${esc(p.event || "")}</div></div></div>`).join("")
+    : `<div class="empty">지금 들고 있는 코인이 없어요</div>`) + `</div>`;
+  const N = S.notices || [];
+  h += `<h2>최근 공지</h2><div class="card list">` + (N.length ? N.map(n =>
+    `<div><div class="grow"><div class="row"><span>${n.strategy_trigger ? `<span class="chip" style="color:var(--acc)">신호</span> ` : ""}${n.edited ? `<span class="chip">수정됨</span> ` : ""}<span class="sm">${esc(LB_VEN[n.source] || n.source)}</span></span><span class="sm">${tm(at(n.ts))}</span></div>
+      <div style="font-size:15px;${n.strategy_trigger ? "" : "color:var(--gray)"}">${esc(n.title)}</div>
+      ${n.receive_delay_ms != null ? `<div class="sm">받은 지연 ${(n.receive_delay_ms / 1000).toFixed(2)}초</div>` : ""}</div></div>`).join("")
+    : `<div class="empty">아직 받은 공지가 없어요</div>`) + `</div>`;
+  const T = S.trades || [];
+  h += `<h2>최근 거래</h2>` + (T.length ? `<div class="card list">` + T.map(t =>
+    `<div><div class="grow"><div class="row"><span><b>${esc(t.coin)}</b> <span class="sm">${esc(LB_VEN[t.venue] || t.venue)}${t.leg ? " " + esc(LEG[t.leg] || t.leg) : ""} · ${esc(SIDE[t.side] || t.side || "")}</span></span>
+        <span class="${cls(t.pnl_krw)}"><b>${t.pnl_krw != null ? sgn(t.pnl_krw) : "진행 중"}</b></span></div>
+      <div class="row sm"><span>${num(t.entry)}${t.exit != null ? " → " + num(t.exit) : ""} · ${t.size_usdt != null ? usdt(t.size_usdt) : esc(t.size ?? "")}</span><span>${t.pnl_pct != null ? pc(+t.pnl_pct) : ""}</span></div>
+      <div class="row sm"><span>${tm(at(t.ts))}${t.signal_kst ? " · 신호 " + esc(t.signal_kst) : ""}</span><span>${t.mode === "live" ? "실거래" : "모의"}${t.exit_rule ? " · " + esc(t.exit_rule) : ""}</span></div></div></div>`).join("") + `</div>`
+    : `<div class="card empty">아직 거래가 없어요</div>`);
+  return h + `<div class="sm" style="text-align:center">보기 전용 화면이에요. 여기서는 주문이 나가지 않아요.</div>`;
+}
+
 function render() {
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.t === tab));
   const old = data.ai && data.ai.updated && Date.now() - Date.parse(data.ai.updated) > 45 * 60000;
   qs("#when").innerHTML = (err ? `<span class="neg">${esc(err)}</span><br>` : "") +
     (lastOk ? "새로고침 " + new Date(lastOk).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false }) : "") +
     (old ? `<br><span class="warn">PC 소식 ${tm(data.ai.updated)} 이후 없음</span>` : "");
-  qs("#main").innerHTML = tab === "acct" ? acctView() : tab === "list" ? listView() : tab === "ai" ? aiView() : pcView();
+  qs("#main").innerHTML = tab === "lb" ? lbView() : tab === "acct" ? acctView() : tab === "list" ? listView() : tab === "ai" ? aiView() : pcView();
 }
 
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.t; store.set("tab", tab); render(); scrollTo(0, 0); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 setInterval(() => { if (!document.hidden) load(); }, 60000);
+setInterval(() => { if (!document.hidden && tab === "lb") render(); }, 15000); // "N분 전"·연결 끊김 표시를 새로 계산
 load();
 </script>
 </body>
