@@ -150,6 +150,12 @@ function listView() {
     <div class="row sm"><span>${tm(e.t)} · ${esc((L.sources || {})[e.source] || e.source)}</span><span>${e.delay_s != null ? "받은 지연 " + e.delay_s + "초 이내" : ""}</span></div>
     <div class="list" style="margin-top:6px">` + e.legs.map(l => `<div><div class="grow"><div class="row"><span>${esc(ven(l.venue))}</span><span class="${cls(l.pct)}">${pc(l.pct)}</span></div>
       <div class="row sm"><span>${usd(l.usd)} · 산 값 ${esc(+(+l.fill).toPrecision(5))}${l.exit != null ? " → 판 값 " + esc(+(+l.exit).toPrecision(5)) : ""}</span><span>${l.pnl_usd != null ? usd(l.pnl_usd) : ""}</span></div></div></div>`).join("") + `</div></div>`; }).join("");
+  const F = L.fade;
+  if (F) h += `<h2>${esc(F.title)}</h2><div class="card"><div class="row"><span class="lbl">누적 (1배, 수수료 뺀 뒤)</span><span class="mid ${cls(F.sum_pct)}">${F.n ? (F.sum_pct > 0 ? "+" : "") + F.sum_pct.toFixed(2) + "%" : "0%"}</span></div>
+    <div class="row sm"><span>${F.n}건 · 이익 ${F.wins}건</span><span>${F.n ? "평균 " + pc(F.avg_pct) : ""}${F.open ? " · 진행 중 " + F.open + "건" : ""}</span></div>
+    ${F.rows.length ? `<div class="list" style="margin-top:6px">` + F.rows.map(r => `<div><div class="grow"><div class="row"><b>${esc(r.sym)}</b><span class="${cls(r.net_pct)}">${pc(r.net_pct)}</span></div>
+      <div class="row sm"><span>${r.t ? tm(r.t) : ""} · 급등 ${r.pump_pct != null ? r.pump_pct.toFixed(0) + "%" : "?"}</span><span>${r.max_adverse_pct != null ? "최대 역행 " + r.max_adverse_pct + "%" : ""}</span></div></div></div>`).join("") + `</div>`
+      : `<div class="empty">아직 신호가 없어요</div>`}</div>`;
   return h + `<div class="sm" style="text-align:center">모의 기록 ${tm(L.updated)} · 실제 돈은 쓰지 않았어요</div>`;
 }
 
