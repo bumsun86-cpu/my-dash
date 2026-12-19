@@ -72,18 +72,40 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "
 const tm = iso => { const d = new Date(iso); return isNaN(d) ? "?" :
   d.toLocaleString("ko-KR", Math.abs(d - Date.now()) > 2 * 86400000 ? { month: "numeric", day: "numeric", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false } : { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }); };
 
-async function load() {
+// 새 자료 받기: gist 일반 주소(raw)는 GitHub가 최대 5분 묵은 것을 주기 때문에, 항상 최신인 API 주소를 먼저 쓴다.
+// API는 로그인 없이 한 인터넷 주소당 1시간 60번까지라 2분에 한 번만 부르고, 막히면 10분 쉬면서 일반 주소로 받는다.
+const FILES = { "ai-usage.json": "ai", "account.json": "acct", "listing.json": "list", "listing_status.json": "lb", "balances.json": "bal" };
+let apiAt = 0, apiWait = 0, busy = false;
+async function viaApi() {
+  const r = await fetch("https://api.github.com/gists/" + gid, { cache: "no-store", headers: { Accept: "application/vnd.github+json" } });
+  if (r.status === 403 || r.status === 429) { apiWait = Date.now() + 10 * 60000; return false; }
+  if (!r.ok) return false;
+  const files = (await r.json()).files || {};
+  let got = 0;
+  await Promise.all(Object.entries(FILES).map(async ([name, key]) => { const f = files[name]; if (!f) return;
+    try { data[key] = JSON.parse(f.truncated ? await (await fetch(f.raw_url, { cache: "no-store" })).text() : f.content); got++; } catch (e) {} }));
+  return got > 0;
+}
+async function viaRaw() {
+  const rs = await Promise.all(Object.keys(FILES).map(f => fetch(RAW(f), { cache: "no-store" }).catch(() => ({ ok: false }))));
+  let got = 0, i = 0;
+  for (const key of Object.values(FILES)) { const r = rs[i++]; if (r.ok) { try { data[key] = await r.json(); got++; } catch (e) {} } }
+  return got > 0 ? null : "불러오기 실패 (" + (rs[0].status || "연결") + ")";
+}
+async function load(force) {
   if (!gid) { err = "처음 한 번은 Claude가 준 링크로 열어주세요."; render(); return; }
+  if (busy) return;
+  const now = Date.now();
+  if (!force && lastOk && now - apiAt < 110000 && now >= apiWait) { render(); return; }  // 아직 2분 전: 화면 시각만 다시 계산
+  busy = true;
   try {
-    const [a, b, c, d, e] = await Promise.all(["ai-usage.json", "account.json", "listing.json", "listing_status.json", "balances.json"].map(f => fetch(RAW(f), { cache: "no-store" }).catch(() => ({ ok: false }))));
-    if (a.ok) data.ai = await a.json();
-    if (b.ok) data.acct = await b.json();
-    if (c.ok) data.list = await c.json();
-    if (d.ok) data.lb = await d.json();
-    if (e.ok) data.bal = await e.json();
-    err = a.ok || b.ok || d.ok ? null : "불러오기 실패 (" + a.status + ")";
+    let ok = false;
+    if (now >= apiWait && now - apiAt >= 25000) { apiAt = now; ok = await viaApi().catch(() => false); }
+    else if (now >= apiWait) ok = !!lastOk;
+    if (ok) err = null; else err = await viaRaw();
     if (!err) lastOk = Date.now();
   } catch (e) { err = "인터넷 연결을 확인해 주세요"; }
+  busy = false;
   render();
 }
 
@@ -208,7 +230,7 @@ function pcView() {
 const at = ts => (ts == null ? null : new Date(ts * 1000));
 const ago = ts => { if (ts == null) return "기록 없음"; const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
   return s < 60 ? s + "초 전" : s < 3600 ? Math.floor(s / 60) + "분 전" : s < 86400 ? Math.floor(s / 3600) + "시간 전" : tm(at(ts)); };
-const STALE = 180;
+const STALE = 330; // PC는 1분마다 올리고 앱은 2분마다 받으니, 5분 넘게 소식이 없을 때만 끊김으로 본다
 const usdt = n => (n == null ? "–" : (+n).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " USDT");
 const num = n => (n == null ? "–" : esc(+(+n).toPrecision(6)));
 const LB_VEN = { bybit: "바이비트", binance: "바이낸스", okx: "OKX", bithumb: "빗썸", upbit: "업비트", hyperliquid: "하이퍼리퀴드" };
@@ -319,7 +341,7 @@ function render() {
 }
 
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.t; store.set("tab", tab); render(); scrollTo(0, 0); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(true); });
 setInterval(() => { if (!document.hidden) load(); }, 60000);
 setInterval(() => { if (!document.hidden && tab === "lb") render(); }, 15000); // "N분 전"·연결 끊김 표시를 새로 계산
 load();
