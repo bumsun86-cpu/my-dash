@@ -233,7 +233,7 @@ const ago = ts => { if (ts == null) return "기록 없음"; const s = Math.max(0
 const STALE = 330; // PC는 1분마다 올리고 앱은 2분마다 받으니, 5분 넘게 소식이 없을 때만 끊김으로 본다
 const usdt = n => (n == null ? "–" : (+n).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " USDT");
 const num = n => (n == null ? "–" : esc(+(+n).toPrecision(6)));
-const LB_VEN = { bybit: "바이비트", binance: "바이낸스", okx: "OKX", bithumb: "빗썸", upbit: "업비트", hyperliquid: "하이퍼리퀴드" };
+const LB_VEN = { bybit: "바이비트", binance: "바이낸스", okx: "OKX", bithumb: "빗썸", coinone: "코인원", upbit: "업비트", hyperliquid: "하이퍼리퀴드" };
 const LEG = { perp: "선물", swap: "선물", linear: "선물", futures: "선물", spot: "현물" };
 const SIDE = { buy: "매수", sell: "매도", long: "롱", short: "숏" };
 const modeChip = m => m === "live" ? `<span class="chip" style="color:var(--green)">실거래</span>` : `<span class="chip warn">모의</span>`;
@@ -312,8 +312,8 @@ function lbView() {
 }
 
 // 거래소별 잔고: PC가 1분마다 올리는 balances.json (조회 전용)
-const BAL_ORDER = ["bybit", "bithumb", "binance", "okx"];
-const BAL_NAME = { bybit: "바이비트", bithumb: "빗썸", binance: "바이낸스", okx: "OKX" };
+const BAL_ORDER = ["bybit", "binance", "okx", "bithumb", "coinone"];
+const BAL_NAME = { bybit: "바이비트", bithumb: "빗썸", binance: "바이낸스", okx: "OKX", coinone: "코인원" };
 const inCur = (n, c) => (n == null ? "–" : c === "KRW" ? won(n) : usdt(n));
 function balView() {
   const B = data.bal, now = Date.now() / 1000, old = B.updated_ts == null || now - B.updated_ts > STALE;
