@@ -15,6 +15,7 @@
   .bar { display:flex; gap:6px; padding:0 12px 8px; }
   button { flex:1; height:40px; border:0; border-radius:10px; background:var(--well); color:var(--gray); font:600 15px/1 inherit; font-family:inherit; white-space:nowrap; }
   button[aria-pressed=true] { background:#f3f4f6; color:#121214; }
+  #coins { flex-wrap:wrap; } #coins button { flex:1 0 22%; }
   #coins button[aria-pressed=true] { background:var(--acc); }
   button:focus-visible { outline:3px solid #8ab4ff; outline-offset:2px; }
   .head { display:flex; align-items:baseline; justify-content:space-between; gap:10px; padding:4px 16px 8px; }
@@ -61,17 +62,20 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "
 const px = n => (Number.isFinite(n) ? n.toLocaleString("en-US", { maximumSignificantDigits: 5, useGrouping: false }) : "–");
 const at = (t, o) => new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour12: false, hour: "2-digit", minute: "2-digit", ...o }).format(new Date(t * 1000));
 const day = { month: "numeric", day: "numeric" };
-let paper = null, drawn = {}, bars = [], last = null, series, lines = [], shapes = [], ws = null, wsAt = 0, run = 0, msg = "", pic = "", prec = 5, buys = [], places = {}, sig = "", still = 0;
+let paper = null, drawn = {}, plans = [], bars = [], last = null, series, lines = [], shapes = [], ws = null, wsAt = 0, run = 0, msg = "", pic = "", prec = 5, buys = [], places = {}, sig = "", still = 0;
 
 const chart = LC.createChart($("chart"), { autoSize: true, layout: { background: { color: "#121214" }, textColor: "#ffffffb3", fontSize: 12 }, grid: { vertLines: { color: "#ffffff0d" }, horzLines: { color: "#ffffff0d" } },
   timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#ffffff1f" }, rightPriceScale: { borderColor: "#ffffff1f" }, crosshair: { mode: LC.CrosshairMode.Normal }, localization: { locale: "ko-KR" } });
 
 const wayOf = r => (r.src === "auto" ? "새 봇" : r.src === "own" ? "봇이 스스로" : ({ "안착": "봉 끝난 뒤 확인", "구간": "표시한 자리", "바로": "바로", "나눠": "두 번에 나눠", "파란선": "파란선", "돌파": "돌파 확인" })[r.way] || r.way || "방식 미확인");
+// 어느 선에서 어떻게 샀는지(위젯과 같은 말). 하나로 정해지지 않으면 예전 이름을 쓴다
+const nameOf = r => { const z = r.line || (p => (p.length === 1 ? p[0] : null))(plans.filter(p => p.b === r.src && p.c === r.coin && (p.w || "") === (r.way || "") && (p.s || []).some(v => Math.abs(v / r.stop - 1) < 1e-5)));
+  const n = z && (r.entry ? z.t : z.q || z.t); return n ? (r.src === "user" ? "" : (r.src === "auto" ? "새 봇" : "봇 스스로") + " · ") + String(n).slice(0, 34) : wayOf(r); };
 const rows = k => ["user", "auto", "own"].flatMap(src => (((paper || {})[src] || {})[k] || []).map(r => ({ ...r, src }))).filter(r => r.coin === coin);
 const doneRows = () => [...((paper || {}).last || []).map(r => ({ ...r, src: r.by === "own" ? "own" : "user" })), ...(((paper || {}).auto || {}).last || []).map(r => ({ ...r, src: "auto" }))].filter(r => r.coin === coin);
 const fills = r => (r.fills && r.fills.length ? r.fills : r.t_in ? [{ t: r.t_in, price: r.entry }] : []).filter(f => Number.isFinite(f.t) && Number.isFinite(f.price));
 
-function coins() { const s = new Set(); if (paper) for (const k of ["open", "wait"]) for (const src of ["user", "auto", "own"]) ((paper[src] || {})[k] || []).forEach(r => s.add(r.coin)); (paper && paper.last || []).forEach(r => s.add(r.coin)); return [...s].filter(c => /^[A-Z0-9]{1,20}$/.test(c)).slice(0, 5); }
+function coins() { const s = new Set(); if (paper) for (const k of ["open", "wait"]) for (const src of ["user", "auto", "own"]) ((paper[src] || {})[k] || []).forEach(r => s.add(r.coin)); (paper && paper.last || []).forEach(r => s.add(r.coin)); return [...s].filter(c => /^[A-Z0-9]{1,20}$/.test(c)).slice(0, 14); }
 function pick(id, items, on, fn) { $(id).innerHTML = items.map(([k, n]) => `<button data-k="${esc(k)}" aria-pressed="${on(k)}">${esc(n)}</button>`).join(""); $(id).querySelectorAll("button").forEach(b => (b.onclick = () => fn(b.dataset.k))); }
 function buttons() {
   const c = coins(); if (coin && !c.includes(coin)) c.unshift(coin);
@@ -152,7 +156,7 @@ function list() {
     const right = k === "wait" ? "<i>기다림</i>" : k === "done" ? `<i class="${r.pnl_krw > 0 ? "up" : "down"}">${r.pnl_krw == null ? "–" : Math.round(r.pnl_krw).toLocaleString("ko-KR") + "원"}</i>` : `<i class="${d > 0 ? "up" : d < 0 ? "down" : ""}">${d == null ? "–" : (d > 0 ? "+" : "") + d.toFixed(2) + "%"}</i>`;
     const sub = k === "wait" ? esc(r.cond || "조건 미확인") : F.map(f => at(f.t, day) + " · " + px(f.price)).join("<br>") || "산 시각 미확인";
     const stop = k === "done" ? esc(r.why || "") : [r.stop ? "손절 " + px(r.stop) + (/봉/.test(r.stop_by || "") ? " (" + esc(r.stop_by) + ")" : "") + (r.stop2 ? ", " + px(r.stop2) + " (" + esc(r.stop2_by || "닿으면") + ")" : "") : "", r.target ? "목표 " + px(r.target) : ""].filter(Boolean).join(" · ");
-    return `<button class="t" data-t="${F.length ? F[0].t : ""}"><b><em style="font-style:normal"><i class="dot" style="background:${SRC[r.src][0]}"></i>${esc(wayOf(r))}</em>${right}</b><span>${sub}${stop ? "<br>" + stop : ""}</span></button>`; };
+    return `<button class="t" data-t="${F.length ? F[0].t : ""}"><b><em style="font-style:normal"><i class="dot" style="background:${SRC[r.src][0]}"></i>${esc(nameOf(r))}</em>${right}</b><span>${sub}${stop ? "<br>" + stop : ""}</span></button>`; };
   const sec = (n, a, k) => (a.length ? `<h2>${n}</h2>` + a.map(r => R(r, k)).join("") : ""), o = rows("open"), top = window.scrollY;
   $("list").innerHTML = paper ? sec("산 매매 (가짜 돈)", o, "open") + sec("기다리는 매매", rows("wait"), "wait") + (showDone ? sec("끝난 매매", doneRows(), "done") : "") + `<p class="note">누르면 산 자리를 크게 보여 줘요. %는 산 값과 지금 값의 차이이고 수수료는 안 뺐어요. 매매 기록은 2분마다 새로 받아요${paper.ts ? " (" + at(paper.ts) + " 자료)" : ""}.</p>` : `<p class="note">${esc(msg || "매매 기록을 불러오는 중")}</p>`;
   $("list").querySelectorAll(".t").forEach(b => (b.onclick = () => b.dataset.t && zoom(+b.dataset.t))); window.scrollTo(0, top);
@@ -192,7 +196,7 @@ async function trades() {
   let api = null;   // 한 번에 두 파일을 받는 gist API가 가장 새 자료다. 막히면 일반 주소(몇 분 늦을 수 있음)
   try { const r = await fetch("https://api.github.com/gists/" + gid, { cache: "no-store" }); if (r.ok) api = await r.json(); } catch (e) {}
   const get = async f => { const a = api && api.files && api.files[f]; if (a && !a.truncated) return JSON.parse(a.content); const r = await fetch(`https://gist.githubusercontent.com/bumsun86-cpu/${gid}/raw/${f}?t=${Date.now()}`, { cache: "no-store" }); if (!r.ok) throw 0; return r.json(); };
-  try { const L = await get("chart_lines.json"); drawn = L.coins || {}; pic = /^https:\/\/claude\.ai\//.test(L.pic || "") ? L.pic : ""; } catch (e) {}   // 못 받으면 전에 받은 선을 그대로 둔다
+  try { const L = await get("chart_lines.json"); drawn = L.coins || {}; plans = Array.isArray(L.plans) ? L.plans : []; pic = /^https:\/\/claude\.ai\//.test(L.pic || "") ? L.pic : ""; } catch (e) {}   // 못 받으면 전에 받은 선을 그대로 둔다
   try { const c = (await get("balances.json")).control || {}; paper = c.paper || null; if (paper && !paper.ts) paper.ts = (paper.auto || {}).ts; msg = paper ? "" : "매매 기록이 아직 없어요."; } catch (e) { msg = "매매 기록을 못 받았어요."; }
   if (!coin) coin = coins()[0] || "USELESS"; buttons(); if (series) paint(); else list();
 }
