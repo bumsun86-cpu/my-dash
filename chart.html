@@ -57,7 +57,7 @@ if (gid) store.set("gid", gid);
 let coin = (part.find(x => /^[A-Za-z0-9]{1,20}$/.test(x) && x !== gid) || store.get("coin") || "").toUpperCase();
 history.replaceState(null, "", location.pathname + (coin ? "#" + coin : ""));   // 주소창에 비공개 주소를 남기지 않는다
 let tf = store.get("ctf") || "15", showLines = store.get("clines") !== "0", showDone = store.get("cdone") === "1";
-const TF = { 5: "5분", 15: "15분", 60: "1시간", 240: "4시간" }, SRC = { user: ["#FFD84D", "오빠와 정한 매매"], auto: ["#C58BFF", "새 봇"], own: ["#7CC4FF", "봇이 스스로"] };
+const TF = { 5: "5분", 15: "15분", 60: "1시간", 240: "4시간" }, SRC = { user: ["#FFD84D", "오빠랑"], auto: ["#C58BFF", "Claude 혼자"], own: ["#AEB8CC", "글대로"] };
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const px = n => (Number.isFinite(n) ? n.toLocaleString("en-US", { maximumSignificantDigits: 5, useGrouping: false }) : "–");
 const at = (t, o) => new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour12: false, hour: "2-digit", minute: "2-digit", ...o }).format(new Date(t * 1000));
@@ -67,10 +67,10 @@ let paper = null, drawn = {}, plans = [], bars = [], last = null, series, lines 
 const chart = LC.createChart($("chart"), { autoSize: true, layout: { background: { color: "#121214" }, textColor: "#ffffffb3", fontSize: 12 }, grid: { vertLines: { color: "#ffffff0d" }, horzLines: { color: "#ffffff0d" } },
   timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#ffffff1f" }, rightPriceScale: { borderColor: "#ffffff1f" }, crosshair: { mode: LC.CrosshairMode.Normal }, localization: { locale: "ko-KR" } });
 
-const wayOf = r => (r.src === "auto" ? "새 봇" : r.src === "own" ? "봇이 스스로" : ({ "안착": "봉 끝난 뒤 확인", "구간": "표시한 자리", "바로": "바로", "나눠": "두 번에 나눠", "파란선": "파란선", "돌파": "돌파 확인" })[r.way] || r.way || "방식 미확인");
+const wayOf = r => (r.src !== "user" ? SRC[r.src][1] : ({ "안착": "봉 끝난 뒤 확인", "구간": "표시한 자리", "바로": "바로", "나눠": "두 번에 나눠", "파란선": "파란선", "돌파": "돌파 확인" })[r.way] || r.way || "방식 미확인");
 // 어느 선에서 어떻게 샀는지(위젯과 같은 말). 하나로 정해지지 않으면 예전 이름을 쓴다
 const nameOf = r => { const z = r.line || (p => (p.length === 1 ? p[0] : null))(plans.filter(p => p.b === r.src && p.c === r.coin && (p.w || "") === (r.way || "") && (p.s || []).some(v => Math.abs(v / r.stop - 1) < 1e-5)));
-  const n = z && (r.entry ? z.t : z.q || z.t); return n ? (r.src === "user" ? "" : (r.src === "auto" ? "새 봇" : "봇 스스로") + " · ") + String(n).slice(0, 34) : wayOf(r); };
+  const n = z && (r.entry ? z.t : z.q || z.t); return n ? (r.src === "user" ? "" : SRC[r.src][1] + " · ") + String(n).slice(0, 34) : wayOf(r); };
 const rows = k => ["user", "auto", "own"].flatMap(src => (((paper || {})[src] || {})[k] || []).map(r => ({ ...r, src }))).filter(r => r.coin === coin);
 const doneRows = () => [...((paper || {}).last || []).map(r => ({ ...r, src: r.by === "own" ? "own" : "user" })), ...(((paper || {}).auto || {}).last || []).map(r => ({ ...r, src: "auto" }))].filter(r => r.coin === coin);
 const fills = r => (r.fills && r.fills.length ? r.fills : r.t_in ? [{ t: r.t_in, price: r.entry }] : []).filter(f => Number.isFinite(f.t) && Number.isFinite(f.price));
@@ -158,7 +158,7 @@ function list() {
     const stop = k === "done" ? esc(r.why || "") : [r.stop ? "손절 " + px(r.stop) + (/봉/.test(r.stop_by || "") ? " (" + esc(r.stop_by) + ")" : "") + (r.stop2 ? ", " + px(r.stop2) + " (" + esc(r.stop2_by || "닿으면") + ")" : "") : "", r.target ? "목표 " + px(r.target) : ""].filter(Boolean).join(" · ");
     return `<button class="t" data-t="${F.length ? F[0].t : ""}"><b><em style="font-style:normal"><i class="dot" style="background:${SRC[r.src][0]}"></i>${esc(nameOf(r))}</em>${right}</b><span>${sub}${stop ? "<br>" + stop : ""}</span></button>`; };
   const sec = (n, a, k) => (a.length ? `<h2>${n}</h2>` + a.map(r => R(r, k)).join("") : ""), o = rows("open"), top = window.scrollY;
-  $("list").innerHTML = paper ? sec("산 매매 (가짜 돈)", o, "open") + sec("기다리는 매매", rows("wait"), "wait") + (showDone ? sec("끝난 매매", doneRows(), "done") : "") + `<p class="note">누르면 산 자리를 크게 보여 줘요. %는 산 값과 지금 값의 차이이고 수수료는 안 뺐어요. 매매 기록은 2분마다 새로 받아요${paper.ts ? " (" + at(paper.ts) + " 자료)" : ""}.</p>` : `<p class="note">${esc(msg || "매매 기록을 불러오는 중")}</p>`;
+  $("list").innerHTML = paper ? sec("산 매매 (가짜 돈 연습)", o, "open") + sec("기다리는 매매", rows("wait"), "wait") + (showDone ? sec("끝난 매매", doneRows(), "done") : "") + `<p class="note">누르면 산 자리를 크게 보여 줘요. %는 산 값과 지금 값의 차이이고 수수료는 안 뺐어요. 매매 기록은 2분마다 새로 받아요${paper.ts ? " (" + at(paper.ts) + " 자료)" : ""}.</p>` : `<p class="note">${esc(msg || "매매 기록을 불러오는 중")}</p>`;
   $("list").querySelectorAll(".t").forEach(b => (b.onclick = () => b.dataset.t && zoom(+b.dataset.t))); window.scrollTo(0, top);
 }
 async function zoom(t) { if (tf !== "5") { tf = "5"; store.set("ctf", tf); await start(); } const i = bars.findIndex(b => b.time + 300 > t + KST); if (i >= 0) chart.timeScale().setVisibleLogicalRange({ from: i - 25, to: i + 25 }); window.scrollTo(0, 0); }
