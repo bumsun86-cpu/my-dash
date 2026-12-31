@@ -125,14 +125,17 @@ requestAnimationFrame(overlay);
 function valueAt(sh, t, log) { const P = sh.pts; let i = 0; if (t < P[0][0] || t > P[P.length - 1][0]) { if (!sh.extend) return null; i = t < P[0][0] ? 0 : P.length - 2; } else while (i < P.length - 2 && t > P[i + 1][0]) i++;
   const [a, b] = [P[i], P[i + 1]], q = (t - a[0]) / (b[0] - a[0]); return log ? a[1] * Math.pow(b[1] / a[1], q) : a[1] + (b[1] - a[1]) * q; }
 function clearSeries() { shapes.forEach(s => chart.removeSeries(s)); shapes = []; lines = []; if (series) chart.removeSeries(series); series = null; buys = []; $("over").innerHTML = ""; }
+// 비용을 뺀 손익으로 익절·손절·본절을 나눈다(±0.2% 안은 본절). 들고 있는 매매는 파는 선이 산 값보다 위면 익절선
+const cut = (p, q) => (!p || Math.abs(q ?? 1) <= 0.2 ? "본절" : p > 0 ? "익절" : "손절"), CC = { 익절: "#4ADE80", 손절: "#FF6B5E", 본절: "#C9CED8" };
+const lw = (r, s) => { const d = r.entry && s ? (s / r.entry - 1) * (r.side === "short" ? -100 : 100) : -1; return cut(d - 0.15, d - 0.15) + "선"; };
 function paint() {
-  if (!series) return;
+  if (!series) return; const seen = chart.timeScale().getVisibleLogicalRange();   // 선을 다시 그려도 보던 자리를 지킨다
   lines.forEach(l => series.removePriceLine(l)); lines = []; shapes.forEach(s => chart.removeSeries(s)); shapes = [];
   const step = +tf * 60, D = drawn[coin], open = rows("open"), wait = rows("wait"), by = {};
-  const add = (price, kind, who) => { if (Number.isFinite(price)) { const k = kind + price; (by[k] = by[k] || { price, kind, who: new Set() }).who.add(who); } };
-  open.forEach(r => { add(r.stop, "손절", wayOf(r)); add(r.stop2, "손절", wayOf(r)); add(r.half_done ? r.target2 : r.target, "목표", wayOf(r)); if (!r.half_done) add(r.target2, "목표", wayOf(r)); if (r.add) add(r.add.price, "더 살 자리", wayOf(r)); });
+  const add = (price, kind, who) => { if (Number.isFinite(price)) { const k = (/절선$/.test(kind) ? "파는 선" : kind) + price, x = (by[k] = by[k] || { price, kind, who: new Set() }); if (x.kind !== kind) x.kind = "파는 선"; x.who.add(who); } };
+  open.forEach(r => { add(r.stop, lw(r, r.stop), wayOf(r)); add(r.stop2, lw(r, r.stop2), wayOf(r)); add(r.half_done ? r.target2 : r.target, "목표", wayOf(r)); if (!r.half_done) add(r.target2, "목표", wayOf(r)); if (r.add) add(r.add.price, "더 살 자리", wayOf(r)); });
   wait.forEach(r => add(r.level, "살 자리", wayOf(r)));
-  Object.values(by).forEach(x => lines.push(series.createPriceLine({ price: x.price, color: x.kind === "손절" ? "#FF6B5E" : x.kind === "목표" ? "#4ADE80" : "#7CC4FF", lineStyle: LC.LineStyle.Dashed, lineWidth: 2, axisLabelVisible: true, title: x.kind + (x.who.size === 1 && x.kind !== "목표" ? " " + [...x.who][0] : "") })));
+  Object.values(by).forEach(x => lines.push(series.createPriceLine({ price: x.price, color: CC[x.kind.slice(0, 2)] || ({ 목표: "#4ADE80", "파는 선": CC.본절 }[x.kind] || "#7CC4FF"), lineStyle: LC.LineStyle.Dashed, lineWidth: 2, axisLabelVisible: true, title: x.kind + (x.who.size === 1 && x.kind !== "목표" ? " " + [...x.who][0] : "") })));
   if (showLines && D && bars.length) {
     const used = new Set(Object.values(by).map(x => x.price));
     (D.lines || []).filter(l => !used.has(l.price)).forEach(l => lines.push(series.createPriceLine({ price: l.price, color: l.color, lineStyle: LC.LineStyle.Solid, lineWidth: 1, axisLabelVisible: true, title: l.name })));
@@ -144,8 +147,9 @@ function paint() {
   const old = t => Date.now() / 1000 - t > 72000, when = t => at(t, old(t) ? day : {}), slot = t => Math.floor(t / step) * step + KST;
   const shown = [...open, ...(showDone ? doneRows() : [])];
   buys = shown.flatMap(r => [...fills(r).map(f => ({ t: slot(f.t), p: f.price, c: SRC[r.src][0], s: "샀음 " + f.price.toFixed(prec) + " · " + when(f.t) })),
-    ...(r.t_out && Number.isFinite(r.exit) ? [{ t: slot(r.t_out), p: r.exit, c: "#FF8A80", s: "팔았음 " + r.exit.toFixed(prec) + " · " + when(r.t_out) }] : [])]);
+    ...(r.t_out && Number.isFinite(r.exit) ? [{ t: slot(r.t_out), p: r.exit, c: r.pnl_krw == null ? "#C9CED8" : CC[cut(r.pnl_krw, r.pnl_pct)], s: (r.pnl_krw == null ? "팔았음" : cut(r.pnl_krw, r.pnl_pct)) + " " + r.exit.toFixed(prec) + " · " + when(r.t_out) }] : [])]);
   $("who").innerHTML = ["user", "auto", "own"].filter(k => shown.some(r => r.src === k && fills(r).length)).map(k => `<span><i class="dot" style="background:${SRC[k][0]}"></i>${SRC[k][1]}</span>`).join("") || "<span>아직 산 게 없어요</span>";
+  if (seen) chart.timeScale().setVisibleLogicalRange(seen);
   places = {}; sig = "";
   $("shot").textContent = !D ? "이 코인은 옮겨 적은 선이 없어요." : showLines ? `정보통 선은 ${D.shot} 스샷에서 옮겼어요. 스샷은 바이낸스, 이 차트는 바이비트라 값이 조금 다를 수 있어요.` : "정보통 선을 숨겼어요.";
   if (D && pic) { const a = document.createElement("a"); a.href = pic + "#" + coin.toLowerCase(); a.textContent = "스샷 보기"; a.style.cssText = "color:#8ab4ff;margin-left:6px"; $("shot").append(a); }
@@ -153,9 +157,9 @@ function paint() {
 }
 function list() {
   const R = (r, k) => { const F = fills(r), d = last && r.entry ? (last / r.entry - 1) * 100 * (r.side === "short" ? -1 : 1) : null;
-    const right = k === "wait" ? "<i>기다림</i>" : k === "done" ? `<i class="${r.pnl_krw > 0 ? "up" : "down"}">${r.pnl_krw == null ? "–" : Math.round(r.pnl_krw).toLocaleString("ko-KR") + "원"}</i>` : `<i class="${d > 0 ? "up" : d < 0 ? "down" : ""}">${d == null ? "–" : (d > 0 ? "+" : "") + d.toFixed(2) + "%"}</i>`;
+    const right = k === "wait" ? "<i>기다림</i>" : k === "done" ? `<i style="color:${r.pnl_krw == null ? "" : CC[cut(r.pnl_krw, r.pnl_pct)]}">${r.pnl_krw == null ? "–" : cut(r.pnl_krw, r.pnl_pct) + " " + (r.pnl_krw > 0 ? "+" : "") + Math.round(r.pnl_krw).toLocaleString("ko-KR") + "원"}</i>` : `<i class="${d > 0 ? "up" : d < 0 ? "down" : ""}">${d == null ? "–" : (d > 0 ? "+" : "") + d.toFixed(2) + "%"}</i>`;
     const sub = k === "wait" ? esc(r.cond || "조건 미확인") : F.map(f => at(f.t, day) + " · " + px(f.price)).join("<br>") || "산 시각 미확인";
-    const stop = k === "done" ? esc(r.why || "") : [r.stop ? "손절 " + px(r.stop) + (/봉/.test(r.stop_by || "") ? " (" + esc(r.stop_by) + ")" : "") + (r.stop2 ? ", " + px(r.stop2) + " (" + esc(r.stop2_by || "닿으면") + ")" : "") : "", r.target ? "목표 " + px(r.target) : ""].filter(Boolean).join(" · ");
+    const stop = k === "done" ? esc((r.why || "").replace("손절", "파는 선")) : [r.stop ? lw(r, r.stop) + " " + px(r.stop) + (/봉/.test(r.stop_by || "") ? " (" + esc(r.stop_by) + ")" : "") + (r.stop2 ? ", " + px(r.stop2) + " (" + esc(r.stop2_by || "닿으면") + ")" : "") : "", r.target ? "목표 " + px(r.target) : ""].filter(Boolean).join(" · ");
     return `<button class="t" data-t="${F.length ? F[0].t : ""}"><b><em style="font-style:normal"><i class="dot" style="background:${SRC[r.src][0]}"></i>${esc(nameOf(r))}</em>${right}</b><span>${sub}${stop ? "<br>" + stop : ""}</span></button>`; };
   const sec = (n, a, k) => (a.length ? `<h2>${n}</h2>` + a.map(r => R(r, k)).join("") : ""), o = rows("open"), top = window.scrollY;
   $("list").innerHTML = paper ? sec("산 매매 (가짜 돈 연습)", o, "open") + sec("기다리는 매매", rows("wait"), "wait") + (showDone ? sec("끝난 매매", doneRows(), "done") : "") + `<p class="note">누르면 산 자리를 크게 보여 줘요. %는 산 값과 지금 값의 차이이고 수수료는 안 뺐어요. 매매 기록은 2분마다 새로 받아요${paper.ts ? " (" + at(paper.ts) + " 자료)" : ""}.</p>` : `<p class="note">${esc(msg || "매매 기록을 불러오는 중")}</p>`;
